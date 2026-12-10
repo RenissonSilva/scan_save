@@ -151,6 +151,32 @@ describe('createSerpApiSearch', () => {
     await expect(broken('café')).rejects.toThrow(/500/);
   });
 
+  it('com os dois motores, a Amazon direta só roda na busca do mesmo produto', async () => {
+    const fetchImpl = vi.fn(async (_input: string | URL | Request) => new Response(JSON.stringify({})));
+    const search = createSerpApiSearch({
+      apiKey: 'k',
+      engines: ['google_shopping', 'amazon'],
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const engines = () => fetchImpl.mock.calls.map((c) => new URL(String(c[0])).searchParams.get('engine')).sort();
+
+    await search('azeite andorinha 500ml', 'exact');
+    expect(engines()).toEqual(['amazon', 'google_shopping']);
+
+    fetchImpl.mockClear();
+    await search('azeite extra virgem 500ml', 'similar');
+    expect(engines()).toEqual(['google_shopping']);
+
+    const amazonOnly = createSerpApiSearch({
+      apiKey: 'k',
+      engines: ['amazon'],
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    fetchImpl.mockClear();
+    await amazonOnly('azeite extra virgem 500ml', 'similar');
+    expect(engines()).toEqual(['amazon']);
+  });
+
   it('limite da SerpApi (429 ou "run out of searches") vira SearchLimitError', async () => {
     const tooMany = createSerpApiSearch({
       apiKey: 'k',

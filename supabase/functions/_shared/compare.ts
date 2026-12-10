@@ -8,12 +8,13 @@ import { mapWithConcurrency } from './concurrency.ts';
 import type { CandidateOffer, ItemForMatching, Matcher, NormalizedItem, OfferVerdict } from './matching.ts';
 import { isSoldByWeight } from './matching.ts';
 import { round2, round4 } from './money.ts';
-import { type RawOffer, type SearchFn, SearchLimitError, type Store } from './prices.ts';
+import { type QueryKind, type RawOffer, type SearchFn, SearchLimitError, type Store } from './prices.ts';
 import { type CachedOffer, type CachedProduct, type ProductCache, productKey } from './product-cache.ts';
 
 const SEARCH_CONCURRENCY = 4;
-const RESULTS_PER_QUERY = 10;
-const MAX_CANDIDATES = 16;
+/** Por motor: com Google Shopping + Amazon, a Amazon direta não fica atrás das 10 do Google. */
+const RESULTS_PER_ENGINE = 10;
+const MAX_CANDIDATES = 30;
 const MAX_OFFERS_PER_KIND = 5;
 /** Oferta que sai por menos de 25% do preço pago quase sempre é comparação errada. */
 const MIN_PRICE_RATIO = 0.25;
@@ -102,7 +103,23 @@ export interface CompareDeps {
   searchSimilars?: boolean;
 }
 
-const queryKey = (q: string) => q.toLowerCase().replace(/\s+/g, ' ').trim();
+interface Query {
+  kind: QueryKind;
+  q: string;
+}
+
+/** A mesma consulta pode rodar em motores diferentes conforme o tipo, então o tipo entra na chave. */
+const queryKey = ({ kind, q }: Query) => `${kind}:${q.toLowerCase().replace(/\s+/g, ' ').trim()}`;
+
+/** As primeiras `n` ofertas de cada motor, na ordem em que vieram. */
+function firstPerEngine(offers: RawOffer[], n: number): RawOffer[] {
+  const taken = new Map<string, number>();
+  return offers.filter((o) => {
+    const count = (taken.get(o.source) ?? 0) + 1;
+    taken.set(o.source, count);
+    return count <= n;
+  });
+}
 
 export async function compareReceipt(receiptId: string, deps: CompareDeps): Promise<CompareResult> {
   const items = await deps.repo.loadItems(receiptId);
@@ -138,19 +155,22 @@ export async function compareReceipt(receiptId: string, deps: CompareDeps): Prom
     forMatching.filter((it) => byIndex.get(it.index)?.onlineEligible && !isSoldByWeight(it)).map((it) => it.index),
   );
   const isEligible = (it: ItemForMatching) => eligible.has(it.index);
-  const queriesOf = (n: NormalizedItem) =>
-    (deps.searchSimilars === false ? [n.exactQuery] : [n.exactQuery, n.similarQuery]).filter((q): q is string => !!q);
+  const queriesOf = (n: NormalizedItem): Query[] => {
+    const list: Query[] = [{ kind: 'exact', q: n.exactQuery }];
+    if (deps.searchSimilars !== false && n.similarQuery) list.push({ kind: 'similar', q: n.similarQuery });
+    return list.filter(({ q }) => !!q);
+  };
   const toSearch = misses.filter(isEligible);
 
   // 2. Buscas (sem repetir a mesma consulta). Se o limite da SerpApi acabar, para de buscar.
-  const queries = new Map<string, string>();
-  for (const it of toSearch) for (const q of queriesOf(byIndex.get(it.index)!)) queries.set(queryKey(q), q);
+  const queries = new Map<string, Query>();
+  for (const it of toSearch) for (const query of queriesOf(byIndex.get(it.index)!)) queries.set(queryKey(query), query);
   const resultsByQuery = new Map<string, RawOffer[]>();
   let searchLimitReached = false;
-  await mapWithConcurrency([...queries], SEARCH_CONCURRENCY, async ([key, q]) => {
+  await mapWithConcurrency([...queries], SEARCH_CONCURRENCY, async ([key, { kind, q }]) => {
     if (searchLimitReached) return;
     try {
-      resultsByQuery.set(key, await deps.search(q));
+      resultsByQuery.set(key, await deps.search(q, kind));
     } catch (err) {
       if (err instanceof SearchLimitError) searchLimitReached = true;
       console.error(`search failed for "${q}"`, err);
@@ -166,8 +186,8 @@ export async function compareReceipt(receiptId: string, deps: CompareDeps): Prom
   for (const it of searched) {
     const seen = new Set<string>();
     const list: Array<RawOffer & { id: string }> = [];
-    for (const q of queriesOf(byIndex.get(it.index)!)) {
-      for (const offer of (resultsByQuery.get(queryKey(q)) ?? []).slice(0, RESULTS_PER_QUERY)) {
+    for (const query of queriesOf(byIndex.get(it.index)!)) {
+      for (const offer of firstPerEngine(resultsByQuery.get(queryKey(query)) ?? [], RESULTS_PER_ENGINE)) {
         if (seen.has(offer.url) || list.length >= MAX_CANDIDATES) continue;
         seen.add(offer.url);
         list.push({ ...offer, id: `${it.index}:${list.length}` });

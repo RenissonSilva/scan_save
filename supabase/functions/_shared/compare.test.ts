@@ -118,6 +118,25 @@ describe('compareReceipt', () => {
     });
   });
 
+  it('com Google Shopping e Amazon, a Amazon direta não fica atrás das 10 primeiras do Google', async () => {
+    const db = fakeRepo();
+    db.repo.loadItems = () => Promise.resolve([items[0]]);
+    const kinds: string[] = [];
+    const google = Array.from({ length: 12 }, (_, i) => offer(`[exact] Café Pilão 500g loja ${i}`, 22 + i));
+    const amazon = offer('[exact] Café Pilão 500g Amazon', 18.9, { source: 'amazon' });
+    await compareReceipt('r1', {
+      repo: db.repo,
+      matcher: fakeMatcher,
+      search: (q, kind) => {
+        kinds.push(`${kind}:${q}`);
+        return Promise.resolve(q === 'exato 1' ? [...google, amazon] : []);
+      },
+    });
+
+    expect(kinds.sort()).toEqual(['exact:exato 1', 'similar:similar 1']);
+    expect(db.results()[0]).toMatchObject({ savings_exact: 12 }); // (24,90 − 18,90) × 2
+  });
+
   it('quando todas as buscas falham, os itens ficam pendentes e nada vai para o cache', async () => {
     const db = fakeRepo();
     const cache = memoryCache();

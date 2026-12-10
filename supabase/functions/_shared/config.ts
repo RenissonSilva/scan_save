@@ -33,7 +33,10 @@ export const config = {
     return required('SUPABASE_SERVICE_ROLE_KEY');
   },
   serpApiKey: () => Deno.env.get('SERPAPI_API_KEY') ?? null,
-  /** Motores da SerpApi, separados por vírgula. Padrão: só google_shopping (Amazon e Shopee numa busca). */
+  /**
+   * Motores da SerpApi, separados por vírgula. Padrão: só google_shopping (Amazon e Shopee numa busca).
+   * Com amazon junto, a busca direta na Amazon roda só para o mesmo produto (+1 busca por produto).
+   */
   priceEngines: (): Engine[] => {
     const raw = (Deno.env.get('PRICE_ENGINES') ?? 'google_shopping').split(',').map((s) => s.trim());
     const engines = raw.filter((e): e is Engine => (ENGINES as string[]).includes(e));

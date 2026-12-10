@@ -30,7 +30,10 @@ export interface SearchCache {
   set(key: string, engine: Engine, query: string, results: unknown): Promise<void>;
 }
 
-export type SearchFn = (query: string) => Promise<RawOffer[]>;
+/** exact = busca do mesmo produto · similar = busca de outras marcas */
+export type QueryKind = 'exact' | 'similar';
+
+export type SearchFn = (query: string, kind?: QueryKind) => Promise<RawOffer[]>;
 
 /** Limite de buscas da SerpApi atingido (do mês ou da hora). Não adianta continuar buscando agora. */
 export class SearchLimitError extends Error {
@@ -158,8 +161,14 @@ export function createSerpApiSearch(opts: SerpApiOptions): SearchFn {
     return engine === 'google_shopping' ? mapGoogleShopping(json) : mapAmazon(json);
   }
 
-  return async (query: string) => {
-    const settled = await Promise.allSettled(opts.engines.map((engine) => runEngine(engine, query)));
+  // A busca direta na Amazon só vale a busca extra para o mesmo produto: para similares,
+  // o Google Shopping basta (a não ser que seja o único motor ligado).
+  const similarEngines = opts.engines.filter((e) => e !== 'amazon');
+  const enginesFor = (kind: QueryKind) =>
+    kind === 'similar' && similarEngines.length ? similarEngines : opts.engines;
+
+  return async (query: string, kind: QueryKind = 'exact') => {
+    const settled = await Promise.allSettled(enginesFor(kind).map((engine) => runEngine(engine, query)));
     const fulfilled = settled.filter((s): s is PromiseFulfilledResult<RawOffer[]> => s.status === 'fulfilled');
     if (fulfilled.length === 0) {
       const reasons = settled.map((s) => (s as PromiseRejectedResult).reason);

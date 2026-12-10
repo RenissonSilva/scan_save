@@ -115,8 +115,9 @@ consultados em 03/12/2026").
 
 - **SerpApi (plano grátis: 250 buscas/mês, 50/hora)**: só produtos novos ou com
   cache vencido gastam buscas, 2 por produto (mesmo produto + similares). Com
-  `SEARCH_SIMILARS=false` é 1 por produto. Uma nota com 30 produtos novos passa
-  do limite por hora: o que faltar fica "Busca pendente" e é completado em
+  `SEARCH_SIMILARS=false` é 1 por produto. Com `PRICE_ENGINES=google_shopping,amazon`
+  a busca do mesmo produto também vai direto à Amazon: +1 por produto. Uma nota
+  com 30 produtos novos passa do limite por hora: o que faltar fica "Busca pendente" e é completado em
   "Atualizar preços" mais tarde, sem buscar de novo o que já veio.
 - **Claude Haiku 5.5**: cerca de US$ 0,01–0,02 por nota de 25 produtos novos
   (estimativa); produtos do cache não custam nada.
@@ -125,8 +126,12 @@ consultados em 03/12/2026").
 
 - Só NFC-e de Pernambuco. A consulta só pela chave de acesso exige reCAPTCHA,
   por isso o app aceita o QR code, foto do QR ou o link colado.
-- A Shopee aparece apenas quando o Google Shopping a lista; o motor `amazon`
-  busca direto na amazon.com.br.
+- A Shopee aparece apenas quando o Google Shopping a lista (kits da Shopee
+  raramente aparecem). Só com o Google Shopping, a Amazon também depende do que o
+  Google lista, às vezes com preço defasado; o motor `amazon` busca direto na
+  amazon.com.br.
+- O frete entra no custo quando a loja informa: quem tem Amazon Prime pode ver
+  um preço menor na Amazon do que o do app.
 - Preços guardados podem ter até `PRICE_CACHE_DAYS` dias; a data aparece na tela.
 
 ## Desenvolvimento
