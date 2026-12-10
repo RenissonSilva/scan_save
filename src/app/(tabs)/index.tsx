@@ -1,5 +1,5 @@
 import { Link, router } from 'expo-router';
-import { ChevronRight, ReceiptText, ScanQrCode } from 'lucide-react-native';
+import { ChevronRight, ReceiptText, ScanBarcode, ScanQrCode } from 'lucide-react-native';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '@/components/Logo';
@@ -117,6 +117,45 @@ export default function HomeScreen() {
           </Txt>
           <Txt size={13} lh={18} color={colors.limeInk}>
             Aponte para o QR Code da NFC-e
+          </Txt>
+        </View>
+        <ChevronRight size={20} color={colors.ink} />
+      </Pressable>
+
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => router.push({ pathname: '/escanear', params: { modo: 'produto' } })}
+        style={({ pressed }) => ({
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 14,
+          paddingVertical: 14,
+          paddingHorizontal: 16,
+          marginTop: -8,
+          borderRadius: radius.xl,
+          backgroundColor: pressed ? colors.bg : colors.surface,
+          borderWidth: 1,
+          borderColor: colors.border,
+        })}
+      >
+        <View
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 12,
+            backgroundColor: colors.ink,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <ScanBarcode size={22} color={colors.lime} />
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Txt size={16} lh={22} weight="bold">
+            Escanear produto
+          </Txt>
+          <Txt size={13} lh={18} color={colors.muted}>
+            Na prateleira: veja se sai mais barato online
           </Txt>
         </View>
         <ChevronRight size={20} color={colors.ink} />

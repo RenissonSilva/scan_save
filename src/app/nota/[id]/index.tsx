@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Alert, Pressable, ScrollView, Share, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, CircleButton } from '@/components/Buttons';
+import { useConfirm } from '@/components/Confirm';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Chip } from '@/components/SegmentedToggle';
 import { CompareStatus, ErrorState, Loading } from '@/components/States';
@@ -52,6 +53,7 @@ export default function ReceiptScreen() {
   const { data, isLoading, error, refetch } = useReceipt(id);
   const refresh = useRefreshPrices(id);
   const remove = useDeleteReceipt();
+  const confirm = useConfirm();
   const [filter, setFilter] = useState<Filter>('all');
   const [expanded, setExpanded] = useState(false);
 
@@ -81,15 +83,16 @@ export default function ReceiptScreen() {
       ].filter(Boolean).join('\n'),
     });
 
-  const confirmDelete = () =>
-    Alert.alert('Excluir nota?', 'A nota e a comparação de preços saem do seu histórico.', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Excluir',
-        style: 'destructive',
-        onPress: () => remove.mutate(receipt.id, { onSuccess: () => router.back() }),
-      },
-    ]);
+  const confirmDelete = async () => {
+    const ok = await confirm({
+      tone: 'danger',
+      icon: Trash2,
+      title: 'Excluir nota?',
+      message: 'A nota e a comparação de preços saem do seu histórico.',
+      confirmLabel: 'Excluir',
+    });
+    if (ok) remove.mutate(receipt.id, { onSuccess: () => router.back() });
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>

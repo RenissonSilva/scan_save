@@ -1,4 +1,4 @@
-import type { CompareMode, ItemWithBest, Offer } from './types';
+import type { CompareMode, ItemWithBest, Offer, Store } from './types';
 
 export interface SavingRow<T extends ItemWithBest = ItemWithBest> {
   item: T;
@@ -27,4 +27,23 @@ export function totalsOf(rows: SavingRow[]) {
   const market = rows.reduce((acc, r) => acc + r.market, 0);
   const savings = rows.reduce((acc, r) => acc + r.savings, 0);
   return { market, savings, online: market - savings };
+}
+
+export interface StoreGroup<T extends ItemWithBest = ItemWithBest> {
+  store: Store;
+  rows: SavingRow<T>[];
+  /** Quanto sai a compra nessa loja */
+  online: number;
+}
+
+/** Separa a lista por loja, a com mais itens primeiro (empate: a de maior valor). Mantém a ordem dos itens. */
+export function byStore<T extends ItemWithBest>(rows: SavingRow<T>[]): StoreGroup<T>[] {
+  const groups = new Map<Store, StoreGroup<T>>();
+  for (const row of rows) {
+    const group = groups.get(row.offer.store) ?? { store: row.offer.store, rows: [], online: 0 };
+    group.rows.push(row);
+    group.online += row.online;
+    groups.set(row.offer.store, group);
+  }
+  return [...groups.values()].sort((a, b) => b.rows.length - a.rows.length || b.online - a.online);
 }

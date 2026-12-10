@@ -36,7 +36,7 @@ For each item, work out which real product it is and return:
 - exact_query: a short search query to find this same product in Brazilian online stores: brand + product + variant + size, without abbreviations.
 - similar_query: a short search query for the same kind of product and size from any brand (no brand name), or null when there is no meaningful substitute.
 
-When a GTIN (barcode) is given and you recognise it, use it to identify the product. Return exactly one entry per input index.`;
+When a GTIN (barcode) is given and you recognise it, use it to identify the product. Some descriptions are titles of online listings instead of receipt lines (a product scanned by its barcode on the shelf); a listing may be a multipack, so describe the single retail unit the barcode is for. Return exactly one entry per input index.`;
 
 const CLASSIFY_SYSTEM = `You compare products bought at a Brazilian supermarket with offers listed on Amazon and Shopee Brazil. For every offer, decide:
 - exact: same brand, same product and variant (flavour, type, fragrance) and the same unit size. A multipack of the identical unit is still exact.

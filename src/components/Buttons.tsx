@@ -31,7 +31,7 @@ interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> {
   label: string;
   icon?: ReactNode;
   trailing?: ReactNode;
-  variant?: 'dark' | 'light' | 'lime';
+  variant?: 'dark' | 'light' | 'lime' | 'danger';
   height?: number;
   loading?: boolean;
   style?: ViewStyle;
@@ -52,6 +52,7 @@ export function Button({
     dark: { bg: colors.ink, fg: colors.onDark, border: colors.ink },
     light: { bg: colors.surface, fg: colors.ink, border: colors.border },
     lime: { bg: colors.lime, fg: colors.ink, border: colors.lime },
+    danger: { bg: colors.danger, fg: colors.onDark, border: colors.danger },
   }[variant];
   return (
     <Pressable
@@ -71,7 +72,7 @@ export function Button({
       ) : (
         <>
           {icon}
-          <Txt size={height >= 56 ? 16 : 14} weight="bold" color={palette.fg}>
+          <Txt size={height >= 52 ? 16 : 14} weight="bold" color={palette.fg}>
             {label}
           </Txt>
           {trailing}

@@ -36,7 +36,7 @@ export function TabBar({ state, navigateToTab, insets }: BottomTabBarProps) {
             <View key="scan" style={{ flex: 1, alignItems: 'center' }}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Escanear nota fiscal"
+                accessibilityLabel="Escanear nota fiscal ou produto"
                 onPress={() => router.push('/escanear')}
                 style={({ pressed }) => [
                   {

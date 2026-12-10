@@ -3,10 +3,11 @@ import { ArrowRight, ChevronRight, Info, List, TrendingDown } from 'lucide-react
 import { type ReactNode, useState } from 'react';
 import { Pressable, ScrollView, Share, View } from 'react-native';
 import { brl, fetchedWhen, percent, saving, shippingLabel, storeName } from '@/lib/format';
-import { savingRows, type SavingRow, totalsOf } from '@/lib/savings';
+import { byStore, savingRows, type SavingRow, totalsOf } from '@/lib/savings';
 import type { CompareMode, ItemWithBest } from '@/lib/types';
 import { colors, radius } from '@/theme';
 import { Button } from './Buttons';
+import { ConfirmSummary, SummaryDivider, SummaryRow, useConfirm } from './Confirm';
 import { SegmentedToggle } from './SegmentedToggle';
 import { EmptyState } from './States';
 import { FOOTER_SPACE, StickyFooter } from './StickyFooter';
@@ -42,16 +43,48 @@ export function SavingsView({ header, items, spent, itemsCount, scope, notice, t
   const onlinePct = totals.market > 0 ? Math.max(4, Math.round((totals.online / totals.market) * 100)) : 0;
   const consulted = fetchedWhen(rows.map((r) => r.offer.fetched_at));
 
+  const confirm = useConfirm();
+  const stores = byStore(rows);
+
   const shareList = () => {
-    const lines = rows.map(
-      (r) =>
-        `• ${r.offer.match === 'exact' ? r.item.display_name ?? r.item.description : r.offer.title}\n  ${brl(
-          r.offer.price,
-        )} na ${storeName(r.offer.store)} (economia de ${brl(r.savings)})\n  ${r.offer.url}`,
-    );
-    Share.share({
-      message: `Minha lista de compras online (Save Scan)\nEconomia estimada: ${brl(totals.savings)}\n\n${lines.join('\n\n')}`,
+    const sections = stores.map((group) => {
+      const lines = group.rows.map(
+        (r) =>
+          `• ${r.offer.match === 'exact' ? r.item.display_name ?? r.item.description : r.offer.title}\n  ${brl(
+            r.offer.price,
+          )} (economia de ${brl(r.savings)})\n  ${r.offer.url}`,
+      );
+      return `${storeName(group.store).toUpperCase()} · ${itemsLabel(group.rows.length)} · ${brl(group.online)}\n\n${lines.join('\n\n')}`;
     });
+    Share.share({
+      message: `Minha lista de compras online (Save Scan)\nEconomia estimada: ${brl(totals.savings)}\n\n${sections.join('\n\n')}`,
+    });
+  };
+
+  const createList = async () => {
+    const ok = await confirm({
+      icon: List,
+      title: 'Criar lista de compras online?',
+      message: `Vamos separar ${rows.length === 1 ? 'o item' : `os ${rows.length} itens`} por loja para você comprar pelo menor preço.`,
+      confirmLabel: 'Criar lista',
+      cancelLabel: 'Agora não',
+      content: (
+        <ConfirmSummary>
+          {stores.map((group) => (
+            <SummaryRow
+              key={group.store}
+              label={storeName(group.store)}
+              hint={itemsLabel(group.rows.length)}
+              value={brl(group.online)}
+            />
+          ))}
+          <SummaryDivider />
+          <SummaryRow tone="total" label="Total online" value={brl(totals.online)} />
+          <SummaryRow tone="highlight" label="Você economiza" value={saving(totals.savings)} />
+        </ConfirmSummary>
+      ),
+    });
+    if (ok) shareList();
   };
 
   return (
@@ -137,7 +170,7 @@ export function SavingsView({ header, items, spent, itemsCount, scope, notice, t
         <Button
           label="Montar lista de compras online"
           icon={<List size={20} color={colors.lime} />}
-          onPress={shareList}
+          onPress={createList}
           disabled={rows.length === 0}
           style={{ flex: 1 }}
         />
@@ -145,6 +178,8 @@ export function SavingsView({ header, items, spent, itemsCount, scope, notice, t
     </View>
   );
 }
+
+const itemsLabel = (n: number) => `${n} ${n === 1 ? 'item' : 'itens'}`;
 
 function Bar({ label, value, pct, color }: { label: string; value: number; pct: number; color: string }) {
   return (

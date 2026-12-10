@@ -2,7 +2,7 @@ import { FunctionsHttpError } from '@supabase/supabase-js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { startOfMonth } from './format';
 import { supabase } from './supabase';
-import type { ItemWithBest, Offer, Receipt, ReceiptItem } from './types';
+import type { ItemWithBest, Offer, ProductLookup, Receipt, ReceiptItem } from './types';
 
 const POLL_MS = 3000;
 
@@ -17,6 +17,7 @@ export const keys = {
   receipt: (id: string) => ['receipt', id] as const,
   item: (id: string) => ['item', id] as const,
   monthItems: ['month-items'] as const,
+  product: (gtin: string) => ['product', gtin] as const,
 };
 
 /** Converte numeric do Postgres (pode vir como string) em number. */
@@ -141,6 +142,24 @@ export interface ImportResult {
   store_name: string;
   items_count: number;
   existing: boolean;
+}
+
+/**
+ * Ofertas online de um produto escaneado na prateleira. O servidor procura primeiro no
+ * cache de produtos já pesquisados e só busca na API de preços quando não acha.
+ */
+export function useProductLookup(gtin: string) {
+  return useQuery({
+    queryKey: keys.product(gtin),
+    queryFn: async (): Promise<ProductLookup> => {
+      const { data, error } = await supabase.functions.invoke<ProductLookup>('lookup-product', { body: { gtin } });
+      if (error) throw await functionError(error);
+      return data!;
+    },
+    // Uma busca nova pode gastar créditos da API: sem nova tentativa automática, e o resultado vale por 10 min.
+    retry: false,
+    staleTime: 10 * 60_000,
+  });
 }
 
 export function useImportReceipt() {

@@ -68,3 +68,23 @@ export interface ItemWithBest extends ReceiptItem {
 }
 
 export type CompareMode = 'exact' | 'any';
+
+/** Produto escaneado na prateleira (Edge Function lookup-product). */
+export type LookupOffer = Omit<Offer, 'id' | 'item_id'>;
+
+export interface ProductLookup {
+  gtin: string;
+  /**
+   * compared: há ofertas · no_offers: nenhuma oferta comparável · not_eligible: não se compra online ·
+   * not_found: código sem anúncio na Amazon nem na Shopee
+   */
+  status: 'compared' | 'no_offers' | 'not_eligible' | 'not_found';
+  /** cache: produto já pesquisado (por qualquer usuário) · search: buscado agora */
+  source: 'cache' | 'search';
+  product: { name: string; brand: string | null; generic_name: string | null; size_label: string | null } | null;
+  offers: LookupOffer[];
+  /** Identificado pelas regras simples porque o Claude falhou. */
+  simplified: boolean;
+  /** Último preço que o usuário pagou por esse produto, nas notas dele. */
+  last_paid: { unit_price: number; store_name: string; issued_at: string } | null;
+}

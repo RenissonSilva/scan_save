@@ -39,7 +39,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "O Save Scan usa a câmera para ler o QR Code da nota fiscal.",
+          "cameraPermission": "O Save Scan usa a câmera para ler o QR Code da nota fiscal e o código de barras dos produtos.",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
         }

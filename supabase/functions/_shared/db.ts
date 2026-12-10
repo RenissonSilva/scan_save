@@ -3,6 +3,8 @@ import type { CompareRepo, DbItem, ItemResult, NewOffer, SavedOffer } from './co
 import { mapWithConcurrency } from './concurrency.ts';
 import { config } from './config.ts';
 import { AppError } from './errors.ts';
+import { gtinVariants } from './gtin.ts';
+import type { ProductCatalog } from './lookup.ts';
 import type { Engine, SearchCache } from './prices.ts';
 import type { CachedProduct, ProductCache } from './product-cache.ts';
 
@@ -110,5 +112,53 @@ export function createProductCache(admin: SupabaseClient, maxAgeDays: number): P
       );
       if (error) throw error;
     },
+  };
+}
+
+/** Descrições de cupons já importados, de qualquer usuário, para identificar um código de barras sem buscar. */
+export function createProductCatalog(admin: SupabaseClient): ProductCatalog {
+  return {
+    async findDescription(gtin) {
+      const { data, error } = await admin
+        .from('receipt_items')
+        .select('description')
+        .in('gtin', gtinVariants(gtin))
+        .limit(1)
+        .maybeSingle();
+      // Sem a descrição o produto é identificado pela busca do código: só gasta uma busca a mais.
+      if (error) console.error('receipt_items lookup by gtin failed', error);
+      return data?.description ?? null;
+    },
+  };
+}
+
+export interface LastPaid {
+  unit_price: number;
+  store_name: string;
+  issued_at: string;
+}
+
+/** Último preço que o usuário pagou por esse código de barras, nas notas dele. */
+export async function findLastPaid(admin: SupabaseClient, userId: string, gtin: string): Promise<LastPaid | null> {
+  const { data, error } = await admin
+    .from('receipt_items')
+    .select('unit_price, unit, receipt:receipts!inner(store_name, issued_at)')
+    .eq('user_id', userId)
+    .in('gtin', gtinVariants(gtin))
+    .limit(50);
+  if (error) {
+    console.error('last paid lookup failed', error);
+    return null;
+  }
+  type Row = { unit_price: number | string; unit: string; receipt: { store_name: string; issued_at: string } | null };
+  const latest = ((data ?? []) as unknown as Row[])
+    // Preço por kg não é o preço da embalagem na prateleira.
+    .filter((row) => row.receipt && !/^(KG|G|GR)$/i.test(row.unit.trim()))
+    .sort((a, b) => b.receipt!.issued_at.localeCompare(a.receipt!.issued_at))[0];
+  if (!latest) return null;
+  return {
+    unit_price: Number(latest.unit_price),
+    store_name: latest.receipt!.store_name,
+    issued_at: latest.receipt!.issued_at,
   };
 }

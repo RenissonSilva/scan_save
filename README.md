@@ -4,6 +4,9 @@ Escaneie o QR code da nota fiscal do mercado (NFC-e de Pernambuco) e veja quais
 produtos sairiam mais baratos na Amazon ou na Shopee — o mesmo produto e
 similares de outra marca — e quanto daria para economizar.
 
+Ainda no mercado, escaneie o código de barras de um produto na prateleira e veja na
+hora se ele sai mais barato ali ou na Amazon/Shopee.
+
 ## Como funciona
 
 ```
@@ -13,6 +16,9 @@ App (Expo)  ── QR / link ──▶  import-receipt  ──▶  SEFAZ-PE (pá
 Supabase Postgres  ◀──  compare-prices / comparação em segundo plano
                                   │  SerpApi (Google Shopping / Amazon)
                                   │  Claude (identifica produto, marca, similares)
+
+App ── código de barras ──▶  lookup-product  ──▶  1. product_cache (busca interna)
+                                                 2. se não achou: SerpApi + Claude
 ```
 
 - `src/app/` — telas (Expo Router). `src/lib/` — Supabase, consultas, formatação.
@@ -20,6 +26,9 @@ Supabase Postgres  ◀──  compare-prices / comparação em segundo plano
   extrai itens e dispara a comparação.
 - `supabase/functions/compare-prices` — refaz a comparação de uma nota
   ("Atualizar preços").
+- `supabase/functions/lookup-product` — produto escaneado na prateleira: devolve
+  as ofertas online do código de barras e o último preço que o usuário pagou nas
+  notas dele. O app compara com o preço da etiqueta digitado.
 - `supabase/functions/_shared/` — leitor da NFC-e, busca de preços, comparação
   e testes.
 - `supabase/migrations/` — tabelas e regras de acesso. O app só lê e apaga as
@@ -49,7 +58,7 @@ chave da API do Claude.
    ```bash
    npx supabase login                          # abre o navegador
    npx supabase link --project-ref <ref>       # pede a senha do banco
-   npx supabase db push --remote               # cria as tabelas (2 migrações)
+   npx supabase db push --remote               # cria as tabelas (3 migrações)
    ```
 
    Esqueceu a senha do banco? Nas configurações de Database do painel há
@@ -59,7 +68,7 @@ chave da API do Claude.
 
    ```bash
    npx supabase secrets set --env-file supabase/functions/.env
-   npx supabase functions deploy --use-api     # publica import-receipt e compare-prices
+   npx supabase functions deploy --use-api     # publica import-receipt, compare-prices e lookup-product
    ```
 
    Na CLI 3.x o `db push` vai para o banco local (Docker) sem `--remote`;
@@ -114,6 +123,24 @@ nenhuma busca na SerpApi e nenhuma chamada ao Claude. A economia é recalculada
 com o preço pago naquela nota, e o app mostra a data da busca ("Preços online
 consultados em 03/12/2026").
 
+## Produto na prateleira
+
+Na câmera, o seletor **Nota | Produto** troca o QR Code da nota pelo código de barras
+(EAN-13, EAN-8, UPC-A). Também dá para digitar o código.
+
+1. **Busca interna.** Se o produto já foi pesquisado nos últimos `PRICE_CACHE_DAYS`,
+   numa nota ou num escaneamento de qualquer usuário, as ofertas vêm do
+   `product_cache`, na hora e sem custo.
+2. **API de preços.** Se não houver, o produto é identificado pela descrição de um
+   cupom já importado com o mesmo código ou, se nenhum tiver, por uma busca do
+   próprio código de barras. Depois segue o mesmo caminho da nota (busca do mesmo
+   produto e de similares, classificação pelo Claude), e o resultado vai para o cache.
+
+O preço da prateleira vem preenchido com o último preço que o usuário pagou por
+aquele código nas notas dele; ele confere na etiqueta e o veredito ("mais barato
+aqui" ou "mais barato na Amazon/Shopee") muda enquanto digita. Empate fica com o
+mercado.
+
 ## Custos
 
 - **SerpApi (plano grátis: 250 buscas/mês, 50/hora)**: só produtos novos ou com
@@ -122,6 +149,10 @@ consultados em 03/12/2026").
   a busca do mesmo produto também vai direto à Amazon: +1 por produto. Uma nota
   com 30 produtos novos passa do limite por hora: o que faltar fica "Busca pendente" e é completado em
   "Atualizar preços" mais tarde, sem buscar de novo o que já veio.
+- **Produto escaneado**: do cache, nenhuma busca. Novo: as mesmas 2 buscas de um
+  item de nota, +1 (a busca pelo código de barras) quando nenhuma nota importada
+  tem aquele código. Código sem anúncio na Amazon nem na Shopee gasta só essa 1, e
+  ela fica no cache de buscas: escanear de novo não gasta outra.
 - **Claude Haiku 5.5**: cerca de US$ 0,01–0,02 por nota de 25 produtos novos
   (estimativa); produtos do cache não custam nada.
 
@@ -136,6 +167,13 @@ consultados em 03/12/2026").
 - O frete entra no custo quando a loja informa: quem tem Amazon Prime pode ver
   um preço menor na Amazon do que o do app.
 - Preços guardados podem ter até `PRICE_CACHE_DAYS` dias; a data aparece na tela.
+- Produto escaneado que nenhuma nota tem só é identificado se o Google Shopping ou
+  a Amazon acharem o código de barras. Sem anúncio na Amazon nem na Shopee, o app
+  diz que não achou online.
+- Código de barras só pela câmera ou digitado: no iOS, a leitura de foto da galeria
+  só reconhece QR Code. Etiquetas de balança (códigos que começam com 2) são recusadas.
+- Cada escaneamento de produto novo gasta buscas da SerpApi; não há limite por
+  usuário além do login.
 
 ## Desenvolvimento
 

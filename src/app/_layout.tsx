@@ -14,6 +14,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ConfirmProvider } from '@/components/Confirm';
 import { SessionProvider, useSession } from '@/lib/auth';
 import { colors } from '@/theme';
 
@@ -39,8 +40,10 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
         <SessionProvider>
-          <StatusBar style="dark" />
-          <RootNavigator ready={fontsLoaded || !!fontError} />
+          <ConfirmProvider>
+            <StatusBar style="dark" />
+            <RootNavigator ready={fontsLoaded || !!fontError} />
+          </ConfirmProvider>
         </SessionProvider>
       </QueryClientProvider>
     </SafeAreaProvider>
@@ -62,6 +65,8 @@ function RootNavigator({ ready }: { ready: boolean }) {
       <Stack.Protected guard={!!session}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="escanear" options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }} />
+        {/* Abre por cima do scanner; voltar retorna à câmera para o próximo produto. */}
+        <Stack.Screen name="comparar/[gtin]" options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="nota/[id]/index" />
         <Stack.Screen name="nota/[id]/economia" />
         <Stack.Screen name="produto/[id]" />

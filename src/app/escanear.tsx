@@ -1,8 +1,26 @@
-import { type BarcodeScanningResult, CameraView, scanFromURLAsync, useCameraPermissions } from 'expo-camera';
+import {
+  type BarcodeScanningResult,
+  type BarcodeType,
+  CameraView,
+  scanFromURLAsync,
+  useCameraPermissions,
+} from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { router } from 'expo-router';
-import { Check, CircleAlert, ClipboardPaste, Image as ImageIcon, X, Zap, ZapOff } from 'lucide-react-native';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import {
+  Barcode,
+  Check,
+  CircleAlert,
+  ClipboardPaste,
+  Image as ImageIcon,
+  Keyboard,
+  type LucideIcon,
+  ReceiptText,
+  X,
+  Zap,
+  ZapOff,
+} from 'lucide-react-native';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -21,8 +39,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, CircleButton } from '@/components/Buttons';
 import { Txt } from '@/components/Txt';
 import { type ImportResult, useImportReceipt } from '@/lib/api';
+import { BARCODE_MESSAGES, checkBarcode } from '@/lib/gtin';
 import { looksLikeNfceLink } from '@/lib/nfce-link';
 import { colors, fonts, radius } from '@/theme';
+
+/** nota: QR Code da NFC-e · produto: código de barras na prateleira */
+type Mode = 'nota' | 'produto';
 
 type Phase =
   | { kind: 'idle' }
@@ -30,20 +52,63 @@ type Phase =
   | { kind: 'found'; result: ImportResult }
   | { kind: 'error'; message: string };
 
-const FRAME = 240;
 const NOT_NFCE = 'Esse QR Code não é de uma nota fiscal eletrônica (NFC-e).';
+const PRODUCT_BARCODES: BarcodeType[] = ['ean13', 'ean8', 'upc_a'];
+/** Ao voltar da comparação a câmera ainda vê o mesmo produto: ele só reabre depois desse tempo. */
+const SAME_CODE_COOLDOWN_MS = 4000;
+
+const MODES: Record<Mode, {
+  label: string;
+  a11y: string;
+  Icon: LucideIcon;
+  frame: { width: number; height: number };
+  title: string;
+  text: string;
+}> = {
+  nota: {
+    label: 'Nota',
+    a11y: 'Nota fiscal, pelo QR Code',
+    Icon: ReceiptText,
+    frame: { width: 240, height: 240 },
+    title: 'Aponte para o QR Code do cupom',
+    text: 'A gente abre a nota eletrônica na SEFAZ e lê todos os itens automaticamente.',
+  },
+  produto: {
+    label: 'Produto',
+    a11y: 'Produto, pelo código de barras',
+    Icon: Barcode,
+    frame: { width: 290, height: 150 },
+    title: 'Aponte para o código de barras',
+    text: 'Veja na hora se o produto sai mais barato aqui no mercado ou na Amazon e na Shopee.',
+  },
+};
 
 export default function ScanScreen() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
+  const { modo } = useLocalSearchParams<{ modo?: string }>();
+  const [mode, setMode] = useState<Mode>(modo === 'produto' ? 'produto' : 'nota');
   const [permission, requestPermission] = useCameraPermissions();
   const [torch, setTorch] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
-  const [pasteOpen, setPasteOpen] = useState(false);
+  const [entryOpen, setEntryOpen] = useState(false);
+  const [focused, setFocused] = useState(true);
   const importReceipt = useImportReceipt();
   const busy = useRef(false);
+  const opening = useRef(false);
+  const lastProduct = useRef<{ gtin: string; at: number } | null>(null);
 
-  const submit = (text: string) => {
+  // A comparação do produto abre por cima: a câmera para de ler até voltar para cá.
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      opening.current = false;
+      if (lastProduct.current) lastProduct.current.at = Date.now();
+      return () => setFocused(false);
+    }, []),
+  );
+
+  const submitLink = (text: string) => {
     if (busy.current) return;
     if (!looksLikeNfceLink(text)) {
       setPhase({ kind: 'error', message: NOT_NFCE });
@@ -60,14 +125,46 @@ export default function ScanScreen() {
     });
   };
 
-  const onScanned = ({ data }: BarcodeScanningResult) => submit(data);
+  const openProduct = (gtin: string) => {
+    if (opening.current) return;
+    opening.current = true;
+    lastProduct.current = { gtin, at: Date.now() };
+    router.push({ pathname: '/comparar/[gtin]', params: { gtin } });
+  };
+
+  /** Código lido pela câmera. */
+  const scanBarcode = (data: string) => {
+    const check = checkBarcode(data);
+    if (!check.ok) {
+      // Leitura falha (dígito verificador errado) se corrige no próximo quadro: só avisa da etiqueta de balança.
+      if (check.reason === 'store_code') setPhase({ kind: 'error', message: BARCODE_MESSAGES.store_code });
+      return;
+    }
+    const last = lastProduct.current;
+    if (last && last.gtin === check.gtin && Date.now() - last.at < SAME_CODE_COOLDOWN_MS) return;
+    openProduct(check.gtin);
+  };
+
+  /** Código digitado. */
+  const submitCode = (text: string) => {
+    const check = checkBarcode(text);
+    if (check.ok) openProduct(check.gtin);
+    else setPhase({ kind: 'error', message: BARCODE_MESSAGES[check.reason] });
+  };
+
+  const onScanned = ({ data }: BarcodeScanningResult) => (mode === 'nota' ? submitLink(data) : scanBarcode(data));
+
+  const changeMode = (next: Mode) => {
+    setMode(next);
+    setPhase({ kind: 'idle' });
+  };
 
   const pickFromGallery = async () => {
     const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
     if (picked.canceled || !picked.assets[0]) return;
     try {
       const codes = await scanFromURLAsync(picked.assets[0].uri, ['qr']);
-      if (codes[0]) submit(codes[0].data);
+      if (codes[0]) submitLink(codes[0].data);
       else setPhase({ kind: 'error', message: 'Não achamos um QR Code nessa foto. Tente uma foto mais de perto.' });
     } catch {
       setPhase({ kind: 'error', message: 'Não conseguimos ler essa foto.' });
@@ -77,8 +174,10 @@ export default function ScanScreen() {
   const openReceipt = (id: string) => router.replace({ pathname: '/nota/[id]', params: { id } });
 
   // Posição da moldura: um pouco acima do centro, como no design
-  const frameTop = Math.max(insets.top + 96, height * 0.4 - FRAME / 2);
-  const frameLeft = (width - FRAME) / 2;
+  const { frame, title, text } = MODES[mode];
+  const frameTop = Math.max(insets.top + 96, height * 0.4 - frame.height / 2);
+  const frameLeft = (width - frame.width) / 2;
+  const scanning = phase.kind === 'idle' && focused;
 
   if (!permission) return <View style={{ flex: 1, backgroundColor: colors.scannerBg }} />;
 
@@ -88,9 +187,10 @@ export default function ScanScreen() {
         <CameraView
           style={StyleSheet.absoluteFill}
           facing="back"
+          active={focused}
           enableTorch={torch}
-          barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-          onBarcodeScanned={phase.kind === 'idle' ? onScanned : undefined}
+          barcodeScannerSettings={{ barcodeTypes: mode === 'nota' ? ['qr'] : PRODUCT_BARCODES }}
+          onBarcodeScanned={scanning ? onScanned : undefined}
         />
       ) : (
         <PermissionPrompt
@@ -100,7 +200,7 @@ export default function ScanScreen() {
         />
       )}
 
-      {permission.granted && <ScanFrame top={frameTop} left={frameLeft} active={phase.kind === 'idle'} />}
+      {permission.granted && <ScanFrame top={frameTop} left={frameLeft} {...frame} active={scanning} />}
 
       <View style={[styles.header, { top: insets.top + 16 }]}>
         <CircleButton
@@ -109,9 +209,7 @@ export default function ScanScreen() {
           icon={<X size={20} color={colors.onDark} />}
           onPress={() => router.back()}
         />
-        <Txt size={17} lh={22} family="display" weight="bold" color={colors.onDark} accessibilityRole="header">
-          Escanear NFC-e
-        </Txt>
+        <ModeToggle value={mode} onChange={changeMode} disabled={phase.kind === 'loading'} />
         <CircleButton
           variant="glass"
           accessibilityLabel={torch ? 'Desligar lanterna' : 'Ligar lanterna'}
@@ -122,12 +220,12 @@ export default function ScanScreen() {
       </View>
 
       {permission.granted && (
-        <View style={{ position: 'absolute', left: 24, right: 24, top: frameTop + FRAME + 32, alignItems: 'center', gap: 6 }}>
+        <View style={{ position: 'absolute', left: 24, right: 24, top: frameTop + frame.height + 32, alignItems: 'center', gap: 6 }}>
           <Txt size={19} lh={24} family="display" weight="bold" color={colors.onDark} align="center">
-            Aponte para o QR Code do cupom
+            {title}
           </Txt>
           <Txt size={14} lh={20} color="#C9CCD1" align="center">
-            A gente abre a nota eletrônica na SEFAZ e lê todos os itens automaticamente.
+            {text}
           </Txt>
         </View>
       )}
@@ -141,24 +239,61 @@ export default function ScanScreen() {
           />
         )}
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <GlassButton label="Colar link" icon={<ClipboardPaste size={18} color={colors.onDark} />} onPress={() => setPasteOpen(true)} />
-          <GlassButton label="Da galeria" icon={<ImageIcon size={18} color={colors.onDark} />} onPress={pickFromGallery} />
+          {mode === 'nota' ? (
+            <>
+              <GlassButton label="Colar link" icon={<ClipboardPaste size={18} color={colors.onDark} />} onPress={() => setEntryOpen(true)} />
+              <GlassButton label="Da galeria" icon={<ImageIcon size={18} color={colors.onDark} />} onPress={pickFromGallery} />
+            </>
+          ) : (
+            <GlassButton label="Digitar código" icon={<Keyboard size={18} color={colors.onDark} />} onPress={() => setEntryOpen(true)} />
+          )}
         </View>
       </View>
 
-      <PasteLinkModal
-        visible={pasteOpen}
-        onClose={() => setPasteOpen(false)}
-        onSubmit={(text) => {
-          setPasteOpen(false);
-          submit(text);
+      <EntryModal
+        key={mode}
+        mode={mode}
+        visible={entryOpen}
+        onClose={() => setEntryOpen(false)}
+        onSubmit={(value) => {
+          setEntryOpen(false);
+          if (mode === 'nota') submitLink(value);
+          else submitCode(value);
         }}
       />
     </View>
   );
 }
 
-function ScanFrame({ top, left, active }: { top: number; left: number; active: boolean }) {
+function ModeToggle({ value, onChange, disabled }: { value: Mode; onChange: (mode: Mode) => void; disabled: boolean }) {
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel="O que escanear" style={styles.toggle}>
+      {(Object.keys(MODES) as Mode[]).map((mode) => {
+        const { label, a11y, Icon } = MODES[mode];
+        const on = mode === value;
+        const color = on ? colors.ink : colors.onDark;
+        return (
+          <Pressable
+            key={mode}
+            accessibilityRole="radio"
+            accessibilityLabel={a11y}
+            accessibilityState={{ checked: on, disabled }}
+            disabled={disabled}
+            onPress={() => onChange(mode)}
+            style={[styles.toggleOption, on && { backgroundColor: colors.lime }, disabled && !on && { opacity: 0.5 }]}
+          >
+            <Icon size={16} color={color} />
+            <Txt size={13} weight="semibold" color={color}>
+              {label}
+            </Txt>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function ScanFrame({ top, left, width, height, active }: { top: number; left: number; width: number; height: number; active: boolean }) {
   const [sweep] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
@@ -179,11 +314,11 @@ function ScanFrame({ top, left, active }: { top: number; left: number; active: b
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill} aria-hidden>
       <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: top, backgroundColor: shade }} />
-      <View style={{ position: 'absolute', left: 0, right: 0, top: top + FRAME, bottom: 0, backgroundColor: shade }} />
-      <View style={{ position: 'absolute', left: 0, width: left, top, height: FRAME, backgroundColor: shade }} />
-      <View style={{ position: 'absolute', right: 0, width: left, top, height: FRAME, backgroundColor: shade }} />
+      <View style={{ position: 'absolute', left: 0, right: 0, top: top + height, bottom: 0, backgroundColor: shade }} />
+      <View style={{ position: 'absolute', left: 0, width: left, top, height, backgroundColor: shade }} />
+      <View style={{ position: 'absolute', right: 0, width: left, top, height, backgroundColor: shade }} />
 
-      <View style={{ position: 'absolute', left, top, width: FRAME, height: FRAME }}>
+      <View style={{ position: 'absolute', left, top, width, height }}>
         <View style={[corner, { left: -3, top: -3, borderLeftWidth: 4, borderTopWidth: 4, borderTopLeftRadius: 20 }]} />
         <View style={[corner, { right: -3, top: -3, borderRightWidth: 4, borderTopWidth: 4, borderTopRightRadius: 20 }]} />
         <View style={[corner, { left: -3, bottom: -3, borderLeftWidth: 4, borderBottomWidth: 4, borderBottomLeftRadius: 20 }]} />
@@ -201,7 +336,7 @@ function ScanFrame({ top, left, active }: { top: number; left: number; active: b
               shadowColor: colors.lime,
               shadowOpacity: 0.8,
               shadowRadius: 7,
-              transform: [{ translateY: sweep.interpolate({ inputRange: [0, 1], outputRange: [0, FRAME - 26] }) }],
+              transform: [{ translateY: sweep.interpolate({ inputRange: [0, 1], outputRange: [0, height - 26] }) }],
             }}
           />
         )}
@@ -291,10 +426,10 @@ function PermissionPrompt({ top, canAskAgain, onRequest }: { top: number; canAsk
   return (
     <View style={{ position: 'absolute', left: 24, right: 24, top, gap: 12, alignItems: 'center' }}>
       <Txt size={19} lh={24} family="display" weight="bold" color={colors.onDark} align="center">
-        Precisamos da câmera para ler o QR Code
+        Precisamos da câmera para ler os códigos
       </Txt>
       <Txt size={14} lh={20} color="#C9CCD1" align="center">
-        A câmera só é usada para ler o QR Code do cupom. Nenhuma foto é guardada.
+        A câmera só é usada para ler o QR Code do cupom e o código de barras dos produtos. Nenhuma foto é guardada.
       </Txt>
       <Button
         label={canAskAgain ? 'Permitir câmera' : 'Abrir configurações'}
@@ -307,9 +442,38 @@ function PermissionPrompt({ top, canAskAgain, onRequest }: { top: number; canAsk
   );
 }
 
-function PasteLinkModal({ visible, onClose, onSubmit }: { visible: boolean; onClose: () => void; onSubmit: (text: string) => void }) {
+const ENTRY: Record<Mode, {
+  title: string;
+  text: string;
+  label: string;
+  placeholder: string;
+  submit: string;
+  numeric: boolean;
+}> = {
+  nota: {
+    title: 'Colar link da nota',
+    text:
+      'Cole o link do QR Code (começa com http://nfce.sefaz.pe.gov.br). A consulta só pela chave de acesso exige captcha no site da SEFAZ, então ela não funciona aqui.',
+    label: 'Link do QR Code da nota',
+    placeholder: 'http://nfce.sefaz.pe.gov.br/nfce/consulta?p=…',
+    submit: 'Ler nota',
+    numeric: false,
+  },
+  produto: {
+    title: 'Digitar código de barras',
+    text: 'Digite os números que ficam embaixo das barras, na embalagem (8 a 14 dígitos).',
+    label: 'Código de barras do produto',
+    placeholder: '7891000100103',
+    submit: 'Comparar preço',
+    numeric: true,
+  },
+};
+
+/** Colar o link da nota ou digitar o código de barras, conforme o modo. */
+function EntryModal({ mode, visible, onClose, onSubmit }: { mode: Mode; visible: boolean; onClose: () => void; onSubmit: (text: string) => void }) {
   const [text, setText] = useState('');
   const insets = useSafeAreaInsets();
+  const copy = ENTRY[mode];
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -325,38 +489,40 @@ function PasteLinkModal({ visible, onClose, onSubmit }: { visible: boolean; onCl
           }}
         >
           <Txt size={19} lh={24} family="display" weight="bold" accessibilityRole="header">
-            Colar link da nota
+            {copy.title}
           </Txt>
           <Txt size={14} lh={20} color={colors.muted}>
-            Cole o link do QR Code (começa com http://nfce.sefaz.pe.gov.br). A consulta só pela chave de acesso exige
-            captcha no site da SEFAZ, então ela não funciona aqui.
+            {copy.text}
           </Txt>
           <TextInput
             value={text}
             onChangeText={setText}
-            accessibilityLabel="Link do QR Code da nota"
-            placeholder="http://nfce.sefaz.pe.gov.br/nfce/consulta?p=…"
+            accessibilityLabel={copy.label}
+            placeholder={copy.placeholder}
             placeholderTextColor="#8A8D93"
             autoCapitalize="none"
             autoCorrect={false}
-            multiline
+            autoFocus={copy.numeric}
+            keyboardType={copy.numeric ? 'number-pad' : 'default'}
+            maxLength={copy.numeric ? 20 : undefined}
+            multiline={!copy.numeric}
             style={{
-              minHeight: 88,
+              minHeight: copy.numeric ? 52 : 88,
               borderRadius: radius.md + 2,
               borderWidth: 1,
               borderColor: colors.border,
               backgroundColor: colors.surface,
               padding: 14,
               fontFamily: fonts.mono,
-              fontSize: 13,
+              fontSize: copy.numeric ? 17 : 13,
               color: colors.ink,
-              textAlignVertical: 'top',
+              textAlignVertical: copy.numeric ? 'center' : 'top',
             }}
           />
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <Button label="Cancelar" variant="light" height={48} onPress={onClose} style={{ flex: 1 }} />
             <Button
-              label="Ler nota"
+              label={copy.submit}
               height={48}
               disabled={!text.trim()}
               onPress={() => {
@@ -381,6 +547,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  toggle: {
+    flexDirection: 'row',
+    gap: 2,
+    padding: 3,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  toggleOption: {
+    height: 38,
+    paddingHorizontal: 12,
+    borderRadius: radius.pill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   card: {
     flexDirection: 'row',

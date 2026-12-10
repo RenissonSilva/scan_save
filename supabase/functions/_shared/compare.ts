@@ -1,24 +1,17 @@
 /**
  * Compara os itens de uma nota com ofertas da Amazon e da Shopee.
  *
- * cache por produto → normalize (só o que faltou) → busca (mesmo produto + similares)
- * → classify → custo por unidade → melhor oferta e economia por item → resumo da nota.
+ * produto de cada item (resolve.ts: cache → identificação → busca → classificação)
+ * → custo por unidade → melhor oferta e economia por item → resumo da nota.
  */
-import { mapWithConcurrency } from './concurrency.ts';
-import type { CandidateOffer, ItemForMatching, Matcher, NormalizedItem, OfferVerdict } from './matching.ts';
-import { isSoldByWeight } from './matching.ts';
+import type { ItemForMatching, Matcher } from './matching.ts';
 import { round2, round4 } from './money.ts';
-import { type QueryKind, type RawOffer, type SearchFn, SearchLimitError, type Store } from './prices.ts';
-import { type CachedOffer, type CachedProduct, type ProductCache, productKey } from './product-cache.ts';
+import type { SearchFn, Store } from './prices.ts';
+import type { CachedOffer, ProductCache } from './product-cache.ts';
+import { cheapestPerKind, resolveProducts, unitCostOf } from './resolve.ts';
 
-const SEARCH_CONCURRENCY = 4;
-/** Por motor: com Google Shopping + Amazon, a Amazon direta não fica atrás das 10 do Google. */
-const RESULTS_PER_ENGINE = 10;
-const MAX_CANDIDATES = 30;
-const MAX_OFFERS_PER_KIND = 5;
 /** Oferta que sai por menos de 25% do preço pago quase sempre é comparação errada. */
 const MIN_PRICE_RATIO = 0.25;
-const MAX_UNITS_EQUIVALENT = 48;
 
 export interface DbItem {
   id: string;
@@ -108,24 +101,6 @@ export interface CompareDeps {
   searchSimilars?: boolean;
 }
 
-interface Query {
-  kind: QueryKind;
-  q: string;
-}
-
-/** A mesma consulta pode rodar em motores diferentes conforme o tipo, então o tipo entra na chave. */
-const queryKey = ({ kind, q }: Query) => `${kind}:${q.toLowerCase().replace(/\s+/g, ' ').trim()}`;
-
-/** As primeiras `n` ofertas de cada motor, na ordem em que vieram. */
-function firstPerEngine(offers: RawOffer[], n: number): RawOffer[] {
-  const taken = new Map<string, number>();
-  return offers.filter((o) => {
-    const count = (taken.get(o.source) ?? 0) + 1;
-    taken.set(o.source, count);
-    return count <= n;
-  });
-}
-
 export async function compareReceipt(receiptId: string, deps: CompareDeps): Promise<CompareResult> {
   const items = await deps.repo.loadItems(receiptId);
   const forMatching: ItemForMatching[] = items.map((it) => ({
@@ -136,120 +111,13 @@ export async function compareReceipt(receiptId: string, deps: CompareDeps): Prom
     unit: it.unit,
     unitPrice: Number(it.unit_price),
   }));
-  const keyOf = new Map(items.map((it) => [it.position, productKey(it)]));
   const dbItemOf = new Map(items.map((it) => [it.position, it]));
-  const usingHeuristic = deps.matcher.name === 'heuristic';
 
-  // 0. Produtos já conhecidos. Resultado das regras simples não vale quando o Claude está ligado.
-  const cached = deps.productCache && items.length
-    ? await deps.productCache.getMany([...new Set(keyOf.values())])
-    : new Map<string, CachedProduct>();
-  const fromCache = new Map<number, CachedProduct>();
-  for (const it of forMatching) {
-    const product = cached.get(keyOf.get(it.index)!);
-    if (product && (usingHeuristic || product.matcher !== 'heuristic')) fromCache.set(it.index, product);
-  }
-  const misses = forMatching.filter((it) => !fromCache.has(it.index));
-
-  // 1. Identificação só do que não estava no cache
-  const byIndex = new Map<number, NormalizedItem>();
-  if (misses.length) for (const n of await deps.matcher.normalize(misses)) byIndex.set(n.index, n);
-  for (const [index, product] of fromCache) byIndex.set(index, { ...product.normalized, index });
-
-  const eligible = new Set(
-    forMatching.filter((it) => byIndex.get(it.index)?.onlineEligible && !isSoldByWeight(it)).map((it) => it.index),
-  );
+  const { normalized, eligible, pending, products, fromCache, searchCount, searchLimitReached, simplifiedCount } =
+    await resolveProducts(forMatching, deps);
   const isEligible = (it: ItemForMatching) => eligible.has(it.index);
-  const queriesOf = (n: NormalizedItem): Query[] => {
-    const list: Query[] = [{ kind: 'exact', q: n.exactQuery }];
-    if (deps.searchSimilars !== false && n.similarQuery) list.push({ kind: 'similar', q: n.similarQuery });
-    return list.filter(({ q }) => !!q);
-  };
-  const toSearch = misses.filter(isEligible);
 
-  // 2. Buscas (sem repetir a mesma consulta). Se o limite da SerpApi acabar, para de buscar.
-  const queries = new Map<string, Query>();
-  for (const it of toSearch) for (const query of queriesOf(byIndex.get(it.index)!)) queries.set(queryKey(query), query);
-  const resultsByQuery = new Map<string, RawOffer[]>();
-  let searchLimitReached = false;
-  await mapWithConcurrency([...queries], SEARCH_CONCURRENCY, async ([key, { kind, q }]) => {
-    if (searchLimitReached) return;
-    try {
-      resultsByQuery.set(key, await deps.search(q, kind));
-    } catch (err) {
-      if (err instanceof SearchLimitError) searchLimitReached = true;
-      console.error(`search failed for "${q}"`, err);
-    }
-  });
-  const searchedOk = (it: ItemForMatching) =>
-    queriesOf(byIndex.get(it.index)!).every((q) => resultsByQuery.has(queryKey(q)));
-  const searched = toSearch.filter(searchedOk);
-  const pending = new Set(toSearch.filter((it) => !searchedOk(it)).map((it) => it.index));
-
-  // 3. Candidatas por item
-  const candidatesByItem = new Map<number, Array<RawOffer & { id: string }>>();
-  for (const it of searched) {
-    const seen = new Set<string>();
-    const list: Array<RawOffer & { id: string }> = [];
-    for (const query of queriesOf(byIndex.get(it.index)!)) {
-      for (const offer of firstPerEngine(resultsByQuery.get(queryKey(query)) ?? [], RESULTS_PER_ENGINE)) {
-        if (seen.has(offer.url) || list.length >= MAX_CANDIDATES) continue;
-        seen.add(offer.url);
-        list.push({ ...offer, id: `${it.index}:${list.length}` });
-      }
-    }
-    if (list.length) candidatesByItem.set(it.index, list);
-  }
-
-  // 4. Classificação
-  const batches = searched
-    .filter((it) => candidatesByItem.has(it.index))
-    .map((it) => ({
-      item: { ...it, ...byIndex.get(it.index)! },
-      offers: candidatesByItem.get(it.index)!.map(
-        (o): CandidateOffer => ({ id: o.id, store: o.store, title: o.title, price: o.price }),
-      ),
-    }));
-  const verdicts = batches.length ? await deps.matcher.classify(batches) : [];
-  const verdictById = new Map(verdicts.map((v) => [v.offerId, v]));
-
-  // 5. Produto de cada item: do cache ou recém-buscado. O que foi buscado agora vai para o cache.
-  const now = new Date().toISOString();
-  const products = new Map<number, { offers: CachedOffer[]; fetchedAt: string }>();
-  const toCache = new Map<string, { key: string } & Omit<CachedProduct, 'fetchedAt'>>();
-  for (const it of forMatching) {
-    const hit = fromCache.get(it.index);
-    if (hit) {
-      products.set(it.index, { offers: hit.offers, fetchedAt: hit.fetchedAt });
-      continue;
-    }
-    const n = byIndex.get(it.index);
-    if (!n || pending.has(it.index)) continue;
-    const { index: _index, ...normalized } = n;
-    const key = keyOf.get(it.index)!;
-
-    if (!isEligible(it)) {
-      // Hortifrúti, padaria etc.: guarda a identificação para não perguntar de novo.
-      // Item a peso não entra: outra compra do mesmo produto pode ser por unidade.
-      if (!n.onlineEligible) toCache.set(key, { key, normalized, offers: [], matcher: cacheMatcher(deps.matcher, n, []) });
-      continue;
-    }
-
-    const itemVerdicts: OfferVerdict[] = [];
-    const offers: CachedOffer[] = [];
-    for (const candidate of candidatesByItem.get(it.index) ?? []) {
-      const verdict = verdictById.get(candidate.id);
-      if (!verdict) continue;
-      itemVerdicts.push(verdict);
-      if (verdict.match === 'unrelated') continue;
-      const { id: _id, ...offer } = candidate;
-      offers.push({ ...offer, match: verdict.match, unitsEquivalent: verdict.unitsEquivalent });
-    }
-    products.set(it.index, { offers, fetchedAt: now });
-    toCache.set(key, { key, normalized, offers, matcher: cacheMatcher(deps.matcher, n, itemVerdicts) });
-  }
-
-  // 6. Ofertas aceitas, com o preço pago nesta nota
+  // Ofertas aceitas, com o preço pago nesta nota
   const newOffers: NewOffer[] = [];
   for (const it of forMatching) {
     const product = products.get(it.index);
@@ -259,16 +127,13 @@ export async function compareReceipt(receiptId: string, deps: CompareDeps): Prom
       .map((o) => toOffer(dbItem, o, product.fetchedAt))
       .filter((o): o is NewOffer => o !== null)
       .sort((a, b) => a.unit_cost - b.unit_cost);
-    newOffers.push(
-      ...accepted.filter((o) => o.match === 'exact').slice(0, MAX_OFFERS_PER_KIND),
-      ...accepted.filter((o) => o.match === 'similar').slice(0, MAX_OFFERS_PER_KIND),
-    );
+    newOffers.push(...cheapestPerKind(accepted));
   }
   const saved = await deps.repo.replaceOffers(receiptId, newOffers);
 
-  // 7. Resultado por item
+  // Resultado por item
   const results: ItemResult[] = items.map((dbItem) => {
-    const n = byIndex.get(dbItem.position);
+    const n = normalized.get(dbItem.position);
     const offers = saved.filter((o) => o.item_id === dbItem.id);
     const best = pickBest(dbItem, offers);
     return {
@@ -289,25 +154,14 @@ export async function compareReceipt(receiptId: string, deps: CompareDeps): Prom
   });
   await deps.repo.saveItemResults(results);
 
-  if (deps.productCache && toCache.size) {
-    try {
-      await deps.productCache.setMany([...toCache.values()]);
-    } catch (err) {
-      console.error('product cache save failed', err);
-    }
-  }
-
   return {
     summary: summarize(results),
     pendingCount: pending.size,
     comparedCount: eligible.size - pending.size,
-    fromCacheCount: [...fromCache.keys()].filter((index) => eligible.has(index)).length,
-    searchCount: queries.size,
+    fromCacheCount: [...fromCache].filter((index) => eligible.has(index)).length,
+    searchCount,
     searchLimitReached,
-    // Do cache só vem resultado do Claude (o das regras é ignorado com ele ligado), então basta olhar o que foi feito agora.
-    simplifiedCount: usingHeuristic
-      ? 0
-      : [...toCache.values()].filter((e) => e.normalized.onlineEligible && e.matcher === 'heuristic').length,
+    simplifiedCount,
   };
 }
 
@@ -333,16 +187,9 @@ export function statusDetail(
   return notices.length ? notices.join(' ') : null;
 }
 
-/** Resultado em que o Claude falhou e as regras simples assumiram fica marcado como 'heuristic'. */
-function cacheMatcher(matcher: Matcher, n: NormalizedItem, verdicts: OfferVerdict[]): string {
-  return n.byHeuristic || verdicts.some((v) => v.byHeuristic) ? 'heuristic' : matcher.name;
-}
-
 function toOffer(item: DbItem, offer: CachedOffer, fetchedAt: string): NewOffer | null {
-  const units = offer.unitsEquivalent;
-  if (!Number.isFinite(units) || units <= 0 || units > MAX_UNITS_EQUIVALENT) return null;
-  const unitCost = (offer.price + (offer.shipping ?? 0)) / units;
-  if (unitCost < Number(item.unit_price) * MIN_PRICE_RATIO) return null;
+  const unitCost = unitCostOf(offer);
+  if (unitCost == null || unitCost < Number(item.unit_price) * MIN_PRICE_RATIO) return null;
   return {
     item_id: item.id,
     match: offer.match,
@@ -353,7 +200,7 @@ function toOffer(item: DbItem, offer: CachedOffer, fetchedAt: string): NewOffer 
     delivery: offer.delivery,
     price: round2(offer.price),
     shipping: offer.shipping == null ? null : round2(offer.shipping),
-    units_equivalent: round4(units),
+    units_equivalent: round4(offer.unitsEquivalent),
     unit_cost: round4(unitCost),
     source: offer.source,
     fetched_at: fetchedAt,

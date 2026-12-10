@@ -1,7 +1,8 @@
 import { LogOut, User } from 'lucide-react-native';
-import { Alert, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/Buttons';
+import { useConfirm } from '@/components/Confirm';
 import { Txt } from '@/components/Txt';
 import { useSession } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
@@ -13,11 +14,18 @@ export default function ProfileScreen() {
   const user = session?.user;
   const name = typeof user?.user_metadata?.name === 'string' ? user.user_metadata.name : '';
 
-  const signOut = () =>
-    Alert.alert('Sair da conta?', 'Suas notas continuam salvas e voltam quando você entrar de novo.', [
-      { text: 'Cancelar', style: 'cancel' },
-      { text: 'Sair', style: 'destructive', onPress: () => supabase.auth.signOut() },
-    ]);
+  const confirm = useConfirm();
+
+  const signOut = async () => {
+    const ok = await confirm({
+      tone: 'danger',
+      icon: LogOut,
+      title: 'Sair da conta?',
+      message: 'Suas notas continuam salvas e voltam quando você entrar de novo.',
+      confirmLabel: 'Sair',
+    });
+    if (ok) await supabase.auth.signOut();
+  };
 
   return (
     <ScrollView

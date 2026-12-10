@@ -1,10 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { compareReceipt, statusDetail } from './compare.ts';
 import { config } from './config.ts';
-import { createCompareRepo, createProductCache, createSearchCache } from './db.ts';
-import { createClaudeMatcher } from './matcher-claude.ts';
-import { createHeuristicMatcher } from './matcher-heuristic.ts';
-import { createSerpApiSearch } from './prices.ts';
+import { createCompareRepo, createProductCache } from './db.ts';
+import { createMatcher, createPriceSearch } from './services.ts';
 
 /**
  * Roda a comparação de uma nota e grava o status (comparing → done | error).
@@ -20,25 +18,15 @@ export async function runComparison(admin: SupabaseClient, receiptId: string, us
     .eq('id', receiptId);
 
   try {
-    const serpApiKey = config.serpApiKey();
-    if (!serpApiKey) throw new Error('SERPAPI_API_KEY não configurada: a busca de preços está desligada.');
-
-    const anthropicKey = config.anthropicApiKey();
-    const matcher = anthropicKey
-      ? createClaudeMatcher({ apiKey: anthropicKey, model: config.anthropicModel() })
-      : createHeuristicMatcher();
-    const cacheDays = config.priceCacheDays();
+    const search = createPriceSearch(admin);
+    if (!search) throw new Error('SERPAPI_API_KEY não configurada: a busca de preços está desligada.');
+    const matcher = createMatcher();
 
     const result = await compareReceipt(receiptId, {
       repo: createCompareRepo(admin, userId),
       matcher,
-      search: createSerpApiSearch({
-        apiKey: serpApiKey,
-        engines: config.priceEngines(),
-        cache: createSearchCache(admin),
-        cacheHours: cacheDays * 24,
-      }),
-      productCache: createProductCache(admin, cacheDays),
+      search,
+      productCache: createProductCache(admin, config.priceCacheDays()),
       searchSimilars: config.searchSimilars(),
     });
     console.log(

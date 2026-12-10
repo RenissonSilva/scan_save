@@ -4,6 +4,7 @@
  * em outra nota, não há busca na SerpApi nem chamada ao Claude; só a economia é
  * recalculada com o preço pago naquela nota.
  */
+import { canonicalGtin, isStoreInternalGtin } from './gtin.ts';
 import type { NormalizedItem } from './matching.ts';
 import type { RawOffer } from './prices.ts';
 
@@ -28,15 +29,12 @@ export interface ProductCache {
 }
 
 /**
- * Identidade do produto: o código de barras quando a nota traz um GTIN de verdade;
- * senão, a descrição do cupom normalizada.
- *
- * GTIN-13 começando com 2 é de uso interno da loja (balança, etiqueta própria) e
- * se repete entre lojas com produtos diferentes, então usa a descrição.
+ * Identidade do produto: o código de barras quando a nota (ou o escaneamento) traz um
+ * GTIN de verdade; senão, a descrição do cupom normalizada. Código interno da loja
+ * (balança, etiqueta própria) usa a descrição.
  */
 export function productKey(item: { gtin: string | null; description: string }): string {
-  const gtin = item.gtin?.replace(/^0+(?=\d{8})/, '') ?? null;
-  if (gtin && !(gtin.length === 13 && gtin.startsWith('2'))) return `gtin:${gtin}`;
+  if (item.gtin && !isStoreInternalGtin(item.gtin)) return `gtin:${canonicalGtin(item.gtin)}`;
   const description = item.description
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')

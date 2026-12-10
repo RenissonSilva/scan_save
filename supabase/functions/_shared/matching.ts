@@ -10,7 +10,8 @@ export interface ItemForMatching {
   gtin: string | null;
   quantity: number;
   unit: string;
-  unitPrice: number;
+  /** null no produto escaneado na prateleira: o preço é digitado no app depois. */
+  unitPrice: number | null;
 }
 
 export interface NormalizedItem {

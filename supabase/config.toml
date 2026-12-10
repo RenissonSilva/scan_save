@@ -13,3 +13,6 @@ verify_jwt = false
 
 [functions.compare-prices]
 verify_jwt = false
+
+[functions.lookup-product]
+verify_jwt = false

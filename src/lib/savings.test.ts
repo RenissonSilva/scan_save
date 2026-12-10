@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { savingRows, totalsOf } from './savings';
+import { byStore, savingRows, totalsOf } from './savings';
 import type { ItemWithBest, Offer } from './types';
 
-const offer = (id: string, match: Offer['match'], unit_cost: number): Offer => ({
+const offer = (id: string, match: Offer['match'], unit_cost: number, store: Offer['store'] = 'amazon'): Offer => ({
   id,
   item_id: 'x',
   match,
-  store: 'amazon',
+  store,
   title: id,
   url: 'https://x',
   thumbnail: null,
@@ -58,5 +58,24 @@ describe('savingRows', () => {
       ['sabao', 's3', 22],
       ['cafe', 's1', 16],
     ]);
+  });
+});
+
+describe('byStore', () => {
+  const cafe = item('cafe', 24.9, 2, offer('e1', 'exact', 19.49, 'shopee'), null);
+  const leite = item('leite', 6.5, 4, offer('e2', 'exact', 5.2), null);
+  const sabao = item('sabao', 54.9, 1, offer('e3', 'exact', 32.9), null);
+
+  it('agrupa por loja, a com mais itens primeiro, somando o valor online', () => {
+    const groups = byStore(savingRows([cafe, leite, sabao], 'exact'));
+    expect(groups.map((g) => [g.store, g.rows.map((r) => r.item.id), Math.round(g.online * 100) / 100])).toEqual([
+      ['amazon', ['sabao', 'leite'], 53.7],
+      ['shopee', ['cafe'], 38.98],
+    ]);
+  });
+
+  it('com o mesmo número de itens, a loja de maior valor vem antes', () => {
+    const groups = byStore(savingRows([cafe, sabao], 'exact'));
+    expect(groups.map((g) => g.store)).toEqual(['shopee', 'amazon']);
   });
 });

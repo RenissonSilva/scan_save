@@ -46,6 +46,7 @@ const ABBREVIATIONS: Record<string, string> = {
   REF: 'refinado',
   CAF: 'café',
   CAFE: 'café',
+  CAPS: 'cápsulas',
   SHAMP: 'shampoo',
   COND: 'condicionador',
   DESOD: 'desodorante',
@@ -77,7 +78,7 @@ export interface Size {
   unit: 'g' | 'ml' | 'un';
 }
 
-/** Lê "500G", "1,5L", "3 X 90G", "12UN", "C/12" de um texto. */
+/** Lê "500G", "1,5L", "3 X 90G", "12UN", "10 cápsulas", "C/12" de um texto. */
 export function parseSize(text: string): Size | null {
   const t = stripAccents(text).toUpperCase().replace(',', '.');
   const multi = /(\d+)\s*X\s*(\d+(?:\.\d+)?)\s*(KG|G|GR|ML|L|LT)\b/.exec(t);
@@ -85,7 +86,8 @@ export function parseSize(text: string): Size | null {
     const base = toBase(Number(multi[2]), multi[3]);
     return base && { value: base.value * Number(multi[1]), unit: base.unit };
   }
-  const simple = /(\d+(?:\.\d+)?)\s*(KG|G|GR|GRS|ML|L|LT|LTS|UN|UND|UNID|UNIDADES|ROLOS?)\b/.exec(t);
+  const simple = /(\d+(?:\.\d+)?)\s*(KG|G|GR|GRS|ML|L|LT|LTS|UN|UND|UNID|UNIDADES?|ROLOS?|CAPSULAS?|CAPS|SACHES?|DOSES?|TABLETES?)\b/
+    .exec(t);
   if (simple) return toBase(Number(simple[1]), simple[2]);
   const pack = /C\/\s*(\d+)/.exec(t);
   if (pack) return { value: Number(pack[1]), unit: 'un' };
@@ -119,15 +121,23 @@ export function formatSize(size: Size | null): string | null {
   return `${size.value} un`;
 }
 
+/** Depois do número, quer dizer que ele é o tamanho da embalagem e não quantas embalagens. */
+const SIZE_WORDS = 'unidades?|unid|und|un|capsulas?|caps|saches?|doses?|tabletes?|rolos?|kg|gr?|ml|lt?';
+
 /**
  * Multipacks no título do anúncio: "Kit 3", "Pack com 6", "Combo c/ 2".
- * ("12 unidades" não conta: em papel higiênico isso é o tamanho, não o kit.)
+ * ("12 unidades" e "Kit 20 cápsulas" não contam: aí o número é o tamanho, não o kit.)
  */
 export function parsePackCount(title: string): number {
   const t = stripAccents(title).toLowerCase();
-  const m = /\b(?:kit|pack|combo|leve)\s*(?:com|c\/)?\s*(\d{1,2})\b/.exec(t);
+  const m = new RegExp(`\\b(?:kit|pack|combo|leve)\\s*(?:com|c\\/)?\\s*(\\d{1,2})\\b(?!\\s*(?:${SIZE_WORDS})\\b)`).exec(t);
   const n = m ? Number(m[1]) : 1;
   return n >= 1 && n <= 48 ? n : 1;
+}
+
+/** Anúncio de kit ou combo ("Kit 20 Cápsulas", "Combo 3 Sabonetes"), seja qual for o número. */
+export function isMultipackTitle(title: string): boolean {
+  return /\b(?:kit|pack|combo|leve\s*\d)/.test(stripAccents(title).toLowerCase());
 }
 
 export function expandDescription(description: string): string {
@@ -149,7 +159,9 @@ function significantTokens(text: string): string[] {
     .toLowerCase()
     .replace(/\d+(?:[.,]\d+)?\s*(kg|g|gr|ml|l|lt|un|und)\b/g, ' ')
     .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 3 && !STOPWORDS.has(t) && !/^\d+$/.test(t));
+    .filter((t) => t.length >= 3 && !STOPWORDS.has(t) && !/^\d+$/.test(t))
+    // "cápsula" e "cápsulas" são a mesma palavra
+    .map((t) => (t.length > 4 && t.endsWith('s') ? t.slice(0, -1) : t));
 }
 
 export function createHeuristicMatcher(): Matcher {
@@ -182,21 +194,29 @@ export function createHeuristicMatcher(): Matcher {
       for (const { item, offers } of batches) {
         const itemTokens = significantTokens(item.productName);
         const itemSize = parseSize(item.description);
-        for (const offer of offers) {
-          const titleTokens = new Set(significantTokens(offer.title));
+        const titles = offers.map((o) => new Set(significantTokens(o.title)));
+        // Palavras do item que algum anúncio usa (sabor, variante, linha) têm de estar no título para ser o
+        // mesmo produto: "Chococino" não é "Mochaccino". Abreviação do cupom que nenhum anúncio usa não conta.
+        const variantTokens = itemTokens.filter((t) => titles.some((title) => title.has(t)));
+        for (const [i, offer] of offers.entries()) {
+          const titleTokens = titles[i];
           const shared = itemTokens.filter((t) => titleTokens.has(t)).length;
           const coverage = itemTokens.length ? shared / itemTokens.length : 0;
+          const sameVariant = variantTokens.every((t) => titleTokens.has(t));
           const offerSize = parseSize(offer.title);
           const pack = parsePackCount(offer.title);
 
           const sameDimension = !!itemSize && !!offerSize && itemSize.unit === offerSize.unit;
-          const sameSize = sameDimension && offerSize!.value === itemSize!.value;
-          const unitsEquivalent = sameDimension ? (offerSize!.value * pack) / itemSize!.value : pack;
+          const ratio = sameDimension ? offerSize!.value / itemSize!.value : 1;
+          const sameSize = sameDimension && ratio === 1;
+          // Contado em unidades (cápsulas, rolos), o dobro é kit do mesmo produto; em peso ou volume, é outra embalagem.
+          const multipack = sameDimension && itemSize!.unit === 'un' && ratio > 1 && Number.isInteger(ratio);
+          const unitsEquivalent = ratio * pack;
 
           let match: OfferVerdict['match'] = 'unrelated';
           if (itemSize && offerSize && !sameDimension) {
             match = 'unrelated';
-          } else if (coverage >= 0.6 && (sameSize || !itemSize || !offerSize)) {
+          } else if (coverage >= 0.6 && sameVariant && (sameSize || multipack || !itemSize || !offerSize)) {
             match = 'exact';
           } else if (itemTokens[0] && titleTokens.has(itemTokens[0]) && sameDimension) {
             match = 'similar';
