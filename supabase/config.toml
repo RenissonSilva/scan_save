@@ -1,0 +1,15 @@
+# Configuração do Supabase CLI para o Save Scan.
+# Campos omitidos usam os padrões do CLI (`npx supabase init` gera a versão completa).
+project_id = "save-scan"
+
+[auth]
+site_url = "savescan://"
+# Em produção, ative a confirmação de e-mail no painel (Authentication › Providers › Email).
+
+# As funções validam o JWT do usuário por conta própria (requireUser), o que funciona
+# tanto com as chaves antigas (anon) quanto com as novas (publishable).
+[functions.import-receipt]
+verify_jwt = false
+
+[functions.compare-prices]
+verify_jwt = false
