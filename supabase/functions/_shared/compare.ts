@@ -85,6 +85,11 @@ export interface CompareResult {
   searchCount: number;
   /** O limite de buscas da SerpApi acabou no meio da comparação. */
   searchLimitReached: boolean;
+  /**
+   * Produtos que caíram nas regras simples porque o Claude falhou (sem crédito, fora do ar...).
+   * Sempre 0 quando o app roda só com as regras simples, por não ter chave da Anthropic.
+   */
+  simplifiedCount: number;
 }
 
 export interface CompareRepo {
@@ -299,7 +304,33 @@ export async function compareReceipt(receiptId: string, deps: CompareDeps): Prom
     fromCacheCount: [...fromCache.keys()].filter((index) => eligible.has(index)).length,
     searchCount: queries.size,
     searchLimitReached,
+    // Do cache só vem resultado do Claude (o das regras é ignorado com ele ligado), então basta olhar o que foi feito agora.
+    simplifiedCount: usingHeuristic
+      ? 0
+      : [...toCache.values()].filter((e) => e.normalized.onlineEligible && e.matcher === 'heuristic').length,
   };
+}
+
+/** Aviso mostrado na nota pronta, ou null se correu tudo bem. Com aviso, "Atualizar preços" é liberado na hora. */
+export function statusDetail(
+  result: Pick<CompareResult, 'pendingCount' | 'searchLimitReached' | 'simplifiedCount'>,
+): string | null {
+  const notices: string[] = [];
+  if (result.pendingCount > 0) {
+    const items = result.pendingCount === 1 ? '1 item ficou' : `${result.pendingCount} itens ficaram`;
+    notices.push(
+      result.searchLimitReached
+        ? `${items} sem comparação porque o limite de buscas de preço acabou. Toque em Atualizar preços mais tarde.`
+        : `${items} sem comparação por uma falha na busca de preços. Toque em Atualizar preços para tentar de novo.`,
+    );
+  }
+  if (result.simplifiedCount > 0) {
+    const products = result.simplifiedCount === 1 ? '1 produto foi comparado' : `${result.simplifiedCount} produtos foram comparados`;
+    notices.push(
+      `${products} de forma simplificada, por uma falha na identificação: outras marcas e kits podem faltar ou estar imprecisos. Toque em Atualizar preços mais tarde.`,
+    );
+  }
+  return notices.length ? notices.join(' ') : null;
 }
 
 /** Resultado em que o Claude falhou e as regras simples assumiram fica marcado como 'heuristic'. */

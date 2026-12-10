@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { compareReceipt } from './compare.ts';
+import { compareReceipt, statusDetail } from './compare.ts';
 import { config } from './config.ts';
 import { createCompareRepo, createProductCache, createSearchCache } from './db.ts';
 import { createClaudeMatcher } from './matcher-claude.ts';
@@ -43,17 +43,24 @@ export async function runComparison(admin: SupabaseClient, receiptId: string, us
     });
     console.log(
       `receipt ${receiptId}: matcher=${matcher.name} compared=${result.comparedCount} ` +
-        `fromCache=${result.fromCacheCount} searches=${result.searchCount} pending=${result.pendingCount}`,
+        `fromCache=${result.fromCacheCount} searches=${result.searchCount} pending=${result.pendingCount} ` +
+        `simplified=${result.simplifiedCount}`,
     );
+    if (result.simplifiedCount > 0) {
+      console.warn(
+        `receipt ${receiptId}: ${result.simplifiedCount} produto(s) nas regras simples porque o Claude falhou ` +
+          '(veja os erros "chunk failed" acima: crédito da Anthropic, chave ou modelo).',
+      );
+    }
 
-    // Nada comparado e tudo pendente: é erro. Parte pendente: nota pronta, com aviso.
+    // Nada comparado e tudo pendente: é erro. Parte pendente ou comparação simplificada: nota pronta, com aviso.
     const nothingCompared = result.pendingCount > 0 && result.comparedCount === 0;
     const { error } = await admin
       .from('receipts')
       .update({
         ...result.summary,
         status: nothingCompared ? 'error' : 'done',
-        status_detail: result.pendingCount > 0 ? pendingMessage(result.pendingCount, result.searchLimitReached) : null,
+        status_detail: statusDetail(result),
         compared_at: new Date().toISOString(),
       })
       .eq('id', receiptId);
@@ -68,11 +75,4 @@ export async function runComparison(admin: SupabaseClient, receiptId: string, us
       })
       .eq('id', receiptId);
   }
-}
-
-function pendingMessage(count: number, limitReached: boolean): string {
-  const items = count === 1 ? '1 item ficou' : `${count} itens ficaram`;
-  return limitReached
-    ? `${items} sem comparação porque o limite de buscas de preço acabou. Toque em Atualizar preços mais tarde.`
-    : `${items} sem comparação por uma falha na busca de preços. Toque em Atualizar preços para tentar de novo.`;
 }

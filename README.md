@@ -90,7 +90,10 @@ o Claude, a identificação de marca, tamanho e similares fica bem melhor.
 4. `npx supabase secrets set --env-file supabase/functions/.env`
 
 Se o Claude recusar ou falhar num lote, aquele lote usa as regras simples e o
-resultado não entra no cache como se fosse do Claude.
+resultado não entra no cache como se fosse do Claude. A nota mostra um aviso
+("comparado de forma simplificada") e "Atualizar preços" fica liberado na hora.
+O motivo aparece nos logs da função `compare-prices` ("chunk failed"); o mais
+comum é a conta da Anthropic sem crédito.
 
 ### 3. App
 

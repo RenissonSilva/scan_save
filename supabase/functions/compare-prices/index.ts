@@ -35,9 +35,9 @@ Deno.serve(handler(async (req) => {
   if (receipt.status === 'comparing' && minutesSince(receipt.comparing_started_at) < STALE_COMPARING_MINUTES) {
     throw new AppError('busy', 'Já estamos comparando os preços dessa nota.', 409);
   }
-  // Nota "done" com status_detail = ficaram itens pendentes: pode tentar de novo na hora.
-  const hasPending = !!receipt.status_detail;
-  if (receipt.status === 'done' && !hasPending && minutesSince(receipt.compared_at) < MIN_MINUTES_BETWEEN_COMPARISONS) {
+  // Nota "done" com status_detail = itens pendentes ou comparação simplificada: pode tentar de novo na hora.
+  const hasNotice = !!receipt.status_detail;
+  if (receipt.status === 'done' && !hasNotice && minutesSince(receipt.compared_at) < MIN_MINUTES_BETWEEN_COMPARISONS) {
     throw new AppError(
       'too_soon',
       `Os preços foram atualizados há pouco. Tente de novo em ${MIN_MINUTES_BETWEEN_COMPARISONS} minutos.`,

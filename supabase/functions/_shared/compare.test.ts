@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { compareReceipt, type CompareRepo, type DbItem, type ItemResult, pickBest, type SavedOffer } from './compare.ts';
+import {
+  compareReceipt,
+  type CompareRepo,
+  type DbItem,
+  type ItemResult,
+  pickBest,
+  type SavedOffer,
+  statusDetail,
+} from './compare.ts';
 import type { Matcher } from './matching.ts';
 import { type RawOffer, SearchLimitError } from './prices.ts';
 import { type CachedProduct, type ProductCache, productKey } from './product-cache.ts';
@@ -135,6 +143,30 @@ describe('compareReceipt', () => {
 
     expect(kinds.sort()).toEqual(['exact:exato 1', 'similar:similar 1']);
     expect(db.results()[0]).toMatchObject({ savings_exact: 12 }); // (24,90 − 18,90) × 2
+  });
+
+  it('conta os produtos que caíram nas regras simples porque o Claude falhou', async () => {
+    const search = (q: string) => Promise.resolve(searchResults[q] ?? []);
+    // Identificação falhou para todos; a classificação, só para as ofertas do arroz.
+    const failing: Matcher = {
+      name: 'claude:claude-haiku-5-5',
+      normalize: async (list) => (await fakeMatcher.normalize(list)).map((n) => ({ ...n, byHeuristic: true })),
+      classify: fakeMatcher.classify,
+    };
+    const result = await compareReceipt('r1', { repo: fakeRepo().repo, matcher: failing, search });
+    expect(result.simplifiedCount).toBe(2); // café e arroz; a banana não é comparada online
+
+    const classifyFails: Matcher = {
+      name: 'claude:claude-haiku-5-5',
+      normalize: fakeMatcher.normalize,
+      classify: async (batches) =>
+        (await fakeMatcher.classify(batches)).map((v) => (v.offerId.startsWith('3:') ? { ...v, byHeuristic: true } : v)),
+    };
+    expect((await compareReceipt('r2', { repo: fakeRepo().repo, matcher: classifyFails, search })).simplifiedCount).toBe(1);
+
+    // Sem chave da Anthropic as regras simples são a escolha, não uma falha: sem aviso.
+    const heuristic: Matcher = { ...failing, name: 'heuristic' };
+    expect((await compareReceipt('r3', { repo: fakeRepo().repo, matcher: heuristic, search })).simplifiedCount).toBe(0);
   });
 
   it('quando todas as buscas falham, os itens ficam pendentes e nada vai para o cache', async () => {
@@ -296,6 +328,21 @@ describe('productKey', () => {
   it('código interno da loja (começa com 2) e item sem código usam a descrição', () => {
     expect(productKey({ gtin: '2000123000005', description: 'Pão  francês kg' })).toBe('desc:PAO FRANCES KG');
     expect(productKey({ gtin: null, description: 'CAFÉ PILÃO TRAD. 500G' })).toBe('desc:CAFE PILAO TRAD 500G');
+  });
+});
+
+describe('statusDetail', () => {
+  const ok = { pendingCount: 0, searchLimitReached: false, simplifiedCount: 0 };
+
+  it('sem pendência nem falha do Claude não há aviso', () => {
+    expect(statusDetail(ok)).toBeNull();
+  });
+
+  it('avisa da comparação simplificada e junta com os pendentes', () => {
+    expect(statusDetail({ ...ok, simplifiedCount: 1 })).toMatch(/^1 produto foi comparado de forma simplificada/);
+    const both = statusDetail({ pendingCount: 2, searchLimitReached: true, simplifiedCount: 3 })!;
+    expect(both).toMatch(/^2 itens ficaram sem comparação porque o limite de buscas/);
+    expect(both).toContain('3 produtos foram comparados de forma simplificada');
   });
 });
 
