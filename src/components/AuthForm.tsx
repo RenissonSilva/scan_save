@@ -1,5 +1,15 @@
-import type { ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, TextInput, type TextInputProps, View } from 'react-native';
+import { Eye, EyeOff } from 'lucide-react-native';
+import { type ReactNode, type Ref, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  TextInput,
+  type TextInputInstance,
+  type TextInputProps,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fonts, radius } from '@/theme';
 import { Logo } from './Logo';
@@ -28,30 +38,77 @@ export function AuthScreen({ title, subtitle, children }: { title: string; subti
   );
 }
 
-export function Field({ label, ...props }: TextInputProps & { label: string }) {
+type FieldProps = TextInputProps & {
+  label: string;
+  ref?: Ref<TextInputInstance>;
+  /** Ação dentro do campo, à direita (ex.: mostrar senha). */
+  right?: ReactNode;
+};
+
+export function Field({ label, right, ...props }: FieldProps) {
   return (
     <View style={{ gap: 6 }}>
       <Txt size={13} lh={18} weight="semibold" color={colors.mutedStrong} nativeID={`label-${label}`}>
         {label}
       </Txt>
-      <TextInput
-        accessibilityLabelledBy={`label-${label}`}
-        accessibilityLabel={label}
-        placeholderTextColor="#8A8D93"
-        {...props}
+      <View
         style={{
           height: 52,
+          flexDirection: 'row',
+          alignItems: 'center',
           borderRadius: radius.md + 2,
           borderWidth: 1,
           borderColor: colors.border,
           backgroundColor: colors.surface,
-          paddingHorizontal: 14,
-          fontFamily: fonts.regular,
-          fontSize: 16,
-          color: colors.ink,
         }}
-      />
+      >
+        <TextInput
+          accessibilityLabelledBy={`label-${label}`}
+          accessibilityLabel={label}
+          placeholderTextColor="#8A8D93"
+          {...props}
+          style={{
+            flex: 1,
+            alignSelf: 'stretch',
+            paddingHorizontal: 14,
+            fontFamily: fonts.regular,
+            fontSize: 16,
+            color: colors.ink,
+          }}
+        />
+        {right}
+      </View>
     </View>
+  );
+}
+
+/** Campo de senha com botão para mostrar/esconder o que foi digitado. */
+export function PasswordField(props: Omit<FieldProps, 'secureTextEntry' | 'right'>) {
+  const [visible, setVisible] = useState(false);
+  const Icon = visible ? EyeOff : Eye;
+  return (
+    <Field
+      autoCapitalize="none"
+      autoCorrect={false}
+      {...props}
+      secureTextEntry={!visible}
+      right={
+        <Pressable
+          onPress={() => setVisible((v) => !v)}
+          accessibilityRole="button"
+          accessibilityLabel={visible ? 'Esconder senha' : 'Mostrar senha'}
+          style={({ pressed }) => ({
+            width: 48,
+            alignSelf: 'stretch',
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: pressed ? 0.6 : 1,
+          })}
+        >
+          <Icon size={20} color={colors.muted} strokeWidth={2} />
+        </Pressable>
+      }
+    />
   );
 }
 

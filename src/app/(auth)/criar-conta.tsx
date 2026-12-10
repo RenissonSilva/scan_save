@@ -1,7 +1,7 @@
 import { Link } from 'expo-router';
-import { useState } from 'react';
-import { View } from 'react-native';
-import { AuthScreen, Field, FormError } from '@/components/AuthForm';
+import { useRef, useState } from 'react';
+import { type TextInputInstance, View } from 'react-native';
+import { AuthScreen, Field, FormError, PasswordField } from '@/components/AuthForm';
 import { Button } from '@/components/Buttons';
 import { Txt } from '@/components/Txt';
 import { authErrorMessage } from '@/lib/auth-errors';
@@ -12,6 +12,8 @@ export default function SignUpScreen() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
+  const passwordConfirmRef = useRef<TextInputInstance>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmSent, setConfirmSent] = useState(false);
@@ -20,6 +22,10 @@ export default function SignUpScreen() {
     setError(null);
     if (password.length < 8) {
       setError('A senha precisa ter pelo menos 8 caracteres.');
+      return;
+    }
+    if (password !== passwordConfirm) {
+      setError('As senhas não coincidem.');
       return;
     }
     setLoading(true);
@@ -62,17 +68,28 @@ export default function SignUpScreen() {
         textContentType="emailAddress"
         placeholder="voce@email.com"
       />
-      <Field
+      <PasswordField
         label="Senha (mínimo 8 caracteres)"
         value={password}
         onChangeText={setPassword}
-        secureTextEntry
         autoComplete="new-password"
         textContentType="newPassword"
+        returnKeyType="next"
+        submitBehavior="submit"
+        onSubmitEditing={() => passwordConfirmRef.current?.focus()}
+      />
+      <PasswordField
+        ref={passwordConfirmRef}
+        label="Confirme a senha"
+        value={passwordConfirm}
+        onChangeText={setPasswordConfirm}
+        autoComplete="new-password"
+        textContentType="newPassword"
+        returnKeyType="go"
         onSubmitEditing={signUp}
       />
       <FormError message={error} />
-      <Button label="Criar conta" onPress={signUp} loading={loading} disabled={!email || !password} />
+      <Button label="Criar conta" onPress={signUp} loading={loading} disabled={!email || !password || !passwordConfirm} />
       <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 6, paddingTop: 4 }}>
         <Txt size={14} color={colors.muted}>
           Já tem conta?

@@ -1,7 +1,7 @@
 import { Link } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { AuthScreen, Field, FormError } from '@/components/AuthForm';
+import { AuthScreen, Field, FormError, PasswordField } from '@/components/AuthForm';
 import { Button } from '@/components/Buttons';
 import { Txt } from '@/components/Txt';
 import { authErrorMessage } from '@/lib/auth-errors';
@@ -35,11 +35,10 @@ export default function SignInScreen() {
         textContentType="emailAddress"
         placeholder="voce@email.com"
       />
-      <Field
+      <PasswordField
         label="Senha"
         value={password}
         onChangeText={setPassword}
-        secureTextEntry
         autoComplete="current-password"
         textContentType="password"
         onSubmitEditing={signIn}
